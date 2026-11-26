@@ -29,7 +29,7 @@ int parse_ipv4(const char *text, uint32_t *address)
                 return 0;
             }
             
-            result = (result << 8) | (uint32_t)octet;// овобождаем 8 бит для нового октета сдвигом
+            result = (result << 8) | (uint32_t)octet;// сдвигаем result на 8 бит влево и добавляем новый октет
 
             if (*p == '\0') {
                 break;
