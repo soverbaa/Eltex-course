@@ -1,0 +1,6 @@
+*.txt
+*.txt.copy
+copier
+*.out
+.DS_Store
+*.bin
