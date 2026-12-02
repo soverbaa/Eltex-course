@@ -36,6 +36,7 @@ typedef struct {
     int finished;
     int ever_consumer;
     int active_consumers;
+    int shutdown;
     size_t head;
     size_t tail;
     size_t used;
@@ -194,6 +195,9 @@ static void producer(void) {
                    shared->active_consumers == 0 &&
                    all_processed(shared, memory);
 
+        if (done)
+            shared->shutdown = 1;
+
         semaphore_unlock();
 
         if (done)
@@ -213,18 +217,22 @@ static void producer(void) {
 }
 
 static void consumer(void) {
-    int shm_id = shmget(SHM_KEY, SHM_SIZE, 0600);
+    int shm_id = -1;
 
-    if (shm_id == -1) {
-        perror("shmget");
-        fprintf(stderr, "Сначала запустите производителя.\n");
-        exit(EXIT_FAILURE);
+    /* Производитель может еще создавать второй IPC-объект. */
+    for (int attempt = 0; attempt < 10; attempt++) {
+        shm_id = shmget(SHM_KEY, SHM_SIZE, 0600);
+        sem_id = semget(SEM_KEY, 1, 0600);
+
+        if (shm_id != -1 && sem_id != -1)
+            break;
+
+        sleep(1);
     }
 
-    sem_id = semget(SEM_KEY, 1, 0600);
-
-    if (sem_id == -1) {
-        perror("semget");
+    if (shm_id == -1 || sem_id == -1) {
+        perror(shm_id == -1 ? "shmget" : "semget");
+        fprintf(stderr, "Не удалось подключиться. Запустите производителя.\n");
         exit(EXIT_FAILURE);
     }
 
@@ -238,6 +246,14 @@ static void consumer(void) {
     SharedData *shared = (SharedData *)memory;
 
     semaphore_lock();
+
+    if (shared->shutdown) {
+        semaphore_unlock();
+        shmdt(memory);
+        printf("[Потребитель %d] Работа уже завершена.\n", getpid());
+        return;
+    }
+
     shared->active_consumers++;
     shared->ever_consumer = 1;
     semaphore_unlock();
@@ -284,7 +300,8 @@ static void consumer(void) {
             offset = block->next;
         }
 
-        int done = shared->finished && all_processed(shared, memory);
+        int done = shared->shutdown ||
+                   (shared->finished && all_processed(shared, memory));
 
         semaphore_unlock();
 

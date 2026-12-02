@@ -187,7 +187,6 @@ int main(void) {
     clock_gettime(CLOCK_MONOTONIC, &start);
 
     unsigned char buffer[BUFFER_SIZE];
-    unsigned long packet_count = 0;
 
     while (1) {
         struct timespec now;
@@ -220,11 +219,7 @@ int main(void) {
             break;
         }
 
-        unsigned long before = packet_count;
-
         process_packet(buffer, length, start, filter, file);
-
-        (void)before;
     }
 
     printf("\nЗахват завершён.\n");

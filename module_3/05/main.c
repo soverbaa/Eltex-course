@@ -26,6 +26,7 @@ typedef struct {
     int finished;
     int ever_consumer;
     int active_consumers;
+    int shutdown;
     size_t head;
     size_t tail;
     size_t used;
@@ -178,6 +179,9 @@ static void producer(void) {
                    shared->active_consumers == 0 &&
                    all_processed(shared, memory);
 
+        if (done)
+            shared->shutdown = 1;
+
         semaphore_unlock();
 
         if (done)
@@ -198,19 +202,31 @@ static void producer(void) {
 }
 
 static void consumer(void) {
-    int fd = shm_open(SHM_NAME, O_RDWR, 0600);
+    int fd = -1;
 
-    if (fd == -1) {
-        perror("shm_open");
-        fprintf(stderr, "Сначала запустите производителя.\n");
-        exit(EXIT_FAILURE);
+    /* Имена памяти и семафора появляются не одновременно. */
+    for (int attempt = 0; attempt < 10; attempt++) {
+        fd = shm_open(SHM_NAME, O_RDWR, 0600);
+        semaphore = sem_open(SEM_NAME, 0);
+
+        if (fd != -1 && semaphore != SEM_FAILED)
+            break;
+
+        if (fd != -1) {
+            close(fd);
+            fd = -1;
+        }
+        if (semaphore != SEM_FAILED) {
+            sem_close(semaphore);
+            semaphore = SEM_FAILED;
+        }
+
+        sleep(1);
     }
 
-    semaphore = sem_open(SEM_NAME, 0);
-
-    if (semaphore == SEM_FAILED) {
-        perror("sem_open");
-        close(fd);
+    if (fd == -1 || semaphore == SEM_FAILED) {
+        perror(fd == -1 ? "shm_open" : "sem_open");
+        fprintf(stderr, "Не удалось подключиться. Запустите производителя.\n");
         exit(EXIT_FAILURE);
     }
 
@@ -228,6 +244,15 @@ static void consumer(void) {
     SharedData *shared = (SharedData *)memory;
 
     semaphore_lock();
+
+    if (shared->shutdown) {
+        semaphore_unlock();
+        munmap(memory, SHM_SIZE);
+        sem_close(semaphore);
+        printf("[Потребитель %d] Работа уже завершена.\n", getpid());
+        return;
+    }
+
     shared->active_consumers++;
     shared->ever_consumer = 1;
     semaphore_unlock();
@@ -274,7 +299,8 @@ static void consumer(void) {
             offset = block->next;
         }
 
-        int done = shared->finished && all_processed(shared, memory);
+        int done = shared->shutdown ||
+                   (shared->finished && all_processed(shared, memory));
 
         semaphore_unlock();
 
